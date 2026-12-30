@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Кое-что важное</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans Thai", "Noto Sans Devanagari", Arial, sans-serif;
+      user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 24px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 13px;
+      color: rgba(255, 110, 90, 0);
+      letter-spacing: 0.4px;
+      transition: color 1.2s ease;
+      pointer-events: none;
+    }
+
+    .hint.visible {
+      color: rgba(255, 120, 100, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="heartCanvas"></canvas>
+  <div class="hint" id="hint">нажми, чтобы повторить</div>
+
+  <script>
+    // Инициализация Telegram Mini App (если открыто внутри Telegram)
+    if (window.Telegram && window.Telegram.WebApp) {
+      const tg = window.Telegram.WebApp;
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#000000');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#000000');
+    }
+
+    const PHRASES = [
+      "Я тебя люблю",
+      "Я тебе кохаю",
+      "I love you",
+      "Ich liebe dich",
+      "Ti amo",
+      "Je t'aime",
+      "Te amo",
+      "Eu te amo",
+      "愛してる",
+      "我爱你",
+      "사랑해",
+      "ฉันรักเธอ",
+      "Σ' αγαπώ",
+      "Kocham cię",
+      "Ik hou van jou",
+      "Jag älskar dig",
+      "Seni seviyorum",
+      "Aku cinta kamu",
+      "Anh yêu em",
+      "मैं तुमसे प्यार करता हूँ"
+    ];
+
+    const SHORT_PHRASES = ["사랑해", "Ti amo", "我爱你", "愛してる"];
+
+    const COLORS = [
+      "#ff4b3a",
+      "#ff5a43",
+      "#ff6b4a",
+      "#e83f35",
+      "#ff3d47",
+      "#f25c3e",
+      "#ff7552",
+      "#d9382e"
+    ];
+
+    const canvas = document.getElementById("heartCanvas");
+    const ctx = canvas.getContext("2d");
+    const hint = document.getElementById("hint");
+
+    let items = [];
+    let animationId = null;
+    let startTime = 0;
+    let allRevealedAt = 0;
+    let dpr = 1;
+    let width = 0;
+    let height = 0;
+
+    function insideHeart(x, y) {
+      const a = x * x + y * y - 1;
+      return (a * a * a - x * x * y * y * y) <= 0;
+    }
+
+    function getSpansForY(y) {
+      const spans = [];
+      const minX = -1.25;
+      const maxX = 1.25;
+      const step = 0.004;
+      let inSpan = false;
+      let startX = 0;
+
+      for (let x = minX; x <= maxX; x += step) {
+        const inside = insideHeart(x, y);
+        if (inside && !inSpan) {
+          inSpan = true;
+          startX = x;
+        } else if (!inside && inSpan) {
+          inSpan = false;
+          spans.push([startX, x - step]);
+        }
+      }
+      if (inSpan) {
+        spans.push([startX, maxX]);
+      }
+      return spans;
+    }
+
+    function pickColor(nx, ny) {
+      // Лёгкий градиент от алого/кораллового в центре к чуть более насыщенному красному по краям
+      const dist = Math.min(1, Math.hypot(nx * 0.85, (ny - 0.15) * 0.9));
+      const base = COLORS[Math.floor(Math.random() * COLORS.length)];
+      if (dist > 0.72 && Math.random() < 0.65) {
+        return Math.random() < 0.5 ? "#d63229" : "#e33f32";
+      }
+      return base;
+    }
+
+    function buildHeart() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Подбираем размер сердца под экран телефона или ПК
+      const maxW = width * 0.92;
+      const maxH = height * 0.72;
+      const scale = Math.min(maxW / 2.34, maxH / 2.26);
+
+      const centerX = width / 2;
+      const centerY = height / 2 + scale * 0.12;
+
+      const rows = 24;
+      const yTop = 1.22;
+      const yBottom = -0.99;
+      const rowHeight = (yTop - yBottom) / rows;
+      const fontSize = Math.max(8, Math.min(14, Math.round(scale * 0.068)));
+      const gap = fontSize * 0.85;
+
+      items = [];
+      let phraseCursor = Math.floor(Math.random() * PHRASES.length);
+      let order = 0;
+
+      for (let r = 0; r <= rows; r++) {
+        const y = yTop - r * rowHeight;
+        const spans = getSpansForY(y);
+        const py = centerY - y * scale;
+
+        for (const [x1, x2] of spans) {
+          const pxLeft = centerX + x1 * scale;
+          const pxRight = centerX + x2 * scale;
+          const spanWidth = pxRight - pxLeft;
+
+          if (spanWidth < fontSize * 1.4) continue;
+
+          const rowEntries = [];
+          let usedWidth = 0;
+
+          // Для самого кончика сердца ставим короткое слово
+          if (r >= rows - 2 || spanWidth < fontSize * 5.2) {
+            const text = SHORT_PHRASES[r % SHORT_PHRASES.length];
+            const weight = Math.random() < 0.4 ? 600 : 500;
+            ctx.font = `${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif`;
+            const w = ctx.measureText(text).width;
+            rowEntries.push({ text, w, weight, fSize: fontSize });
+            usedWidth = w;
+          } else {
+            let safety = 0;
+            while (safety < 40) {
+              safety++;
+              const text = PHRASES[phraseCursor % PHRASES.length];
+              phraseCursor += 1 + Math.floor(Math.random() * 3);
+              const fSize = Math.round(fontSize * (0.9 + Math.random() * 0.22));
+              const weight = Math.random() < 0.35 ? 600 : 400;
+              ctx.font = `${weight} ${fSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif`;
+              const w = ctx.measureText(text).width;
+              const nextGap = rowEntries.length === 0 ? 0 : gap;
+
+              if (usedWidth + nextGap + w <= spanWidth) {
+                rowEntries.push({ text, w, weight, fSize });
+                usedWidth += nextGap + w;
+              } else if (rowEntries.length === 0) {
+                // Если длинная фраза не влезла в узкий участок — берём короткую
+                const shortText = SHORT_PHRASES[Math.floor(Math.random() * SHORT_PHRASES.length)];
+                const sw = ctx.measureText(shortText).width;
+                if (sw <= spanWidth * 1.2) {
+                  rowEntries.push({ text: shortText, w: sw, weight: 500, fSize: fontSize });
+                  usedWidth = sw;
+                }
+                break;
+              } else {
+                // Пробуем ещё пару фраз покороче, чтобы плотнее заполнить контур
+                const remaining = spanWidth - usedWidth - gap;
+                const fit = PHRASES.filter((p) => {
+                  ctx.font = `400 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif`;
+                  return ctx.measureText(p).width <= remaining;
+                });
+                if (fit.length > 0) {
+                  const chosen = fit[Math.floor(Math.random() * fit.length)];
+                  ctx.font = `400 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif`;
+                  const cw = ctx.measureText(chosen).width;
+                  rowEntries.push({ text: chosen, w: cw, weight: 400, fSize: fontSize });
+                  usedWidth += gap + cw;
+                }
+                break;
+              }
+            }
+          }
+
+          let cursorX = pxLeft + (spanWidth - usedWidth) / 2;
+          for (const entry of rowEntries) {
+            const nx = (cursorX + entry.w / 2 - centerX) / scale;
+            items.push({
+              text: entry.text,
+              x: cursorX,
+              y: py,
+              w: entry.w,
+              weight: entry.weight,
+              fSize: entry.fSize,
+              color: pickColor(nx, y),
+              delay: order * 38,
+              jitter: (Math.random() - 0.5) * 2
+            });
+            cursorX += entry.w + gap;
+            order++;
+          }
+        }
+      }
+    }
+
+    function render(now) {
+      if (!startTime) startTime = now;
+      const elapsed = now - startTime;
+
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+
+      let finished = true;
+      let pulse = 1;
+
+      if (allRevealedAt > 0) {
+        const pTime = (now - allRevealedAt) / 1000;
+        pulse = 0.92 + 0.08 * Math.sin(pTime * 2.4);
+      }
+
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const localTime = elapsed - it.delay;
+        if (localTime <= 0) {
+          finished = false;
+          continue;
+        }
+
+        const progress = Math.min(1, localTime / 420);
+        if (progress < 1) finished = false;
+
+        // Плавное проявление (easeOutCubic)
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const alpha = eased * (allRevealedAt > 0 ? pulse : 1);
+        const offsetY = (1 - eased) * 6;
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = it.color;
+        ctx.font = `${it.weight} ${it.fSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif`;
+
+        // Лёгкое свечение для эффекта как на видео
+        ctx.shadowColor = it.color;
+        ctx.shadowBlur = allRevealedAt > 0 ? 6 * pulse : 4;
+
+        ctx.fillText(it.text, it.x, it.y + it.jitter + offsetY);
+      }
+
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+
+      if (finished && allRevealedAt === 0) {
+        allRevealedAt = now;
+        hint.classList.add("visible");
+      }
+
+      animationId = requestAnimationFrame(render);
+    }
+
+    function restart() {
+      if (animationId) cancelAnimationFrame(animationId);
+      hint.classList.remove("visible");
+      startTime = 0;
+      allRevealedAt = 0;
+      buildHeart();
+      animationId = requestAnimationFrame(render);
+    }
+
+    canvas.addEventListener("click", restart);
+    window.addEventListener("resize", restart);
+
+    restart();
+  </script>
+</body>
+</html>
